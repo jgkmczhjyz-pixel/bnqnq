@@ -7,7 +7,7 @@
 canvas{display:block}video{position:fixed;left:50%;bottom:2px;width:100px;transform:translateX(-50%);opacity:0}
 #menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#123}
 button{font-size:20px;padding:10px 40px;border-radius:30px;border:0}</style></head><body>
-<div id="menu"><h2>Cờ Vua VR v6</h2><button data-d="1">Dễ</button><button data-d="2">Thường</button><button data-d="3">Khó</button><p id="msg">Bạn cầm quân trắng</p></div>
+<div id="menu"><h2>Cờ Vua VR v8</h2><button data-d="1">Dễ</button><button data-d="2">Thường</button><button data-d="3">Khó</button><p id="msg">Bạn cầm quân trắng</p></div>
 <video id="v" playsinline muted></video>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
 <script id="ai" type="text/js-worker">
@@ -98,7 +98,7 @@ function status(){
   const g=cv.getContext('2d');g.clearRect(0,0,640,64);g.fillStyle='#fff';g.font='bold 32px system-ui';g.textAlign='center';
   let t=thinking?'Máy đang nghĩ…':'Lượt của bạn';
   if(game.in_check())t='Chiếu! '+t;
-  if(game.game_over())t=(game.in_checkmate()?(game.turn()==='w'?'Máy thắng':'Bạn thắng'):'Hòa')+'. Chạm để chơi lại';
+  if(game.game_over())t=(game.in_checkmate()?(game.turn()==='w'?'Máy thắng':'Bạn thắng'):'Hòa')+'. Chụm vào CHƠI LẠI';
   g.fillText(t,320,44);tex.needsUpdate=true;
 }
 const cursor=new T.Mesh(new T.SphereGeometry(.012),new T.MeshBasicMaterial({color:0x00ffff}));
@@ -111,7 +111,7 @@ const joints=Array.from({length:21},()=>{const m=new T.Mesh(jointGeo,skin);hand.
 const bones=BONES.map(()=>{const m=new T.Mesh(boneGeo,skin);hand.add(m);return m});
 const up=new T.Vector3(0,1,0),inv=new T.Quaternion(),v=new T.Vector3();
 function pose(p,w,h){
-  const len=Math.max(Math.hypot((p[9].x-p[0].x)*w,(p[9].y-p[0].y)*h),1),k=.075/len;
+  const len=Math.max(Math.hypot((p[9].x-p[0].x)*w,(p[9].y-p[0].y)*h),Math.hypot((p[17].x-p[5].x)*w,(p[17].y-p[5].y)*h)*1.4,1),k=.075/len;
   const mx=(p[4].x+p[8].x)/2,my=(p[4].y+p[8].y)/2,mz=(p[4].z+p[8].z)/2;
   board.getWorldQuaternion(inv).invert();
   joints.forEach((j,i)=>{
@@ -174,6 +174,15 @@ const viewBtn=part(new T.CylinderGeometry(.04,.04,.025,20),mat(0xffcc33),.42,0,.
 const setTilt=a=>board.rotation.x=T.MathUtils.clamp(a,.15,1.25);
 
 let drag=null;
+// Nút chơi lại, chỉ hiện khi hết ván
+const rc=document.createElement('canvas');rc.width=256;rc.height=96;
+const rg=rc.getContext('2d');rg.fillStyle='#ffdd33';rg.fillRect(0,0,256,96);
+rg.fillStyle='#000';rg.font='bold 44px system-ui';rg.textAlign='center';rg.fillText('CHƠI LẠI',128,63);
+const again=new T.Mesh(new T.PlaneGeometry(.28,.105),new T.MeshBasicMaterial({map:new T.CanvasTexture(rc),depthTest:false,transparent:true}));
+again.rotation.x=-Math.PI/2;again.position.set(0,.02,0);again.renderOrder=5;again.visible=false;board.add(again);
+const onAgain=()=>again.visible&&Math.abs(cursor.position.x)<.16&&Math.abs(cursor.position.z)<.07;
+function restart(){game.reset();held=null;refresh();mark({});status()}
+
 function grab(s){
   if(thinking||!s||game.get(s)?.color!=='w'||game.turn()!=='w')return;
   held=s;
@@ -205,7 +214,7 @@ function hands(now){
   const w=video.videoWidth,h=video.videoHeight;
   // Lọc nhận nhầm (bàn chân, đồ vật): phải đủ chắc và đủ to như tay ở gần
   const palm=raw?Math.max(Math.hypot((raw[9].x-raw[0].x)*w,(raw[9].y-raw[0].y)*h),Math.hypot((raw[17].x-raw[5].x)*w,(raw[17].y-raw[5].y)*h))/w:0;
-  if(!raw||res.handednesses[0][0].score<.8||palm<.08||palm>.6){streak=0;return}
+  if(!raw||palm<.05||palm>.7){streak=0;return}
   const lost=now-seen>.5,jump=sm&&Math.hypot(raw[0].x-sm[0].x,raw[0].y-sm[0].y)>.3;
   streak++;
   if((lost||jump)&&streak<4){if(jump&&!jumping){streak=1;jumping=true}return}
@@ -239,6 +248,7 @@ function hands(now){
   if(!pinch&&gap<.3){
     pinch=true;
     if(Math.hypot(cursor.position.x-.42,cursor.position.z-.1)<.07)drag={x:mx,y:my,size,yaw:stage.rotation.y,tilt:board.rotation.x,z:board.position.z};
+    else if(onAgain())restart();
     else grab(s);
   }
   openFrames=pinch&&gap>.48?openFrames+1:0;
@@ -248,6 +258,8 @@ let prevT=0;
 function loop(t){
   const dt=Math.min((t-prevT)/1000,.05);prevT=t;
   robot(dt,t/1000);
+  again.visible=game.game_over()&&!anim;
+  again.scale.setScalar(onAgain()?1.2:1);
   look();hands(t/1000);
   cursor.visible=hand.visible=seen>0;
   hand.position.set(cursor.position.x,.12,cursor.position.z);
@@ -270,7 +282,7 @@ async function start(level){
     video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment',width:{ideal:640}}});
     await video.play();
     const files=await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm');
-    land=await HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:.6,minHandPresenceConfidence:.6,minTrackingConfidence:.6});
+    land=await HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',delegate:'GPU'},runningMode:'VIDEO',numHands:1,minHandDetectionConfidence:.5,minHandPresenceConfidence:.5,minTrackingConfidence:.5});
     worker=new Worker(URL.createObjectURL(new Blob([$('ai').textContent],{type:'text/javascript'})));
     worker.onmessage=({data})=>aiMove(data);
     worker.onerror=()=>{thinking=false;alert('Máy không chạy được, hãy tải lại trang')};
@@ -291,7 +303,7 @@ async function start(level){
     renderer.domElement.onclick=()=>{
       if(dragged)return;
       if(!game.game_over()){board.position.set(0,-.34,-.66);board.rotation.x=.4}
-      if(game.game_over()){game.reset();refresh();mark({});status()}else recenter();
+      if(game.game_over())restart();else recenter();
     };
     document.body.appendChild(renderer.domElement);$('menu').remove();
     refresh();status();renderer.setAnimationLoop(loop);
