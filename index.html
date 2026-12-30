@@ -7,7 +7,7 @@
 canvas{display:block}video{position:fixed;left:50%;bottom:2px;width:100px;transform:translateX(-50%);opacity:0}
 #menu{position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;background:#123}
 button{font-size:20px;padding:10px 40px;border-radius:30px;border:0}</style></head><body>
-<div id="menu"><h2>Cờ Vua VR v8</h2><button data-d="1">Dễ</button><button data-d="2">Thường</button><button data-d="3">Khó</button><p id="msg">Bạn cầm quân trắng</p></div>
+<div id="menu"><h2>Cờ Vua VR v9</h2><button data-d="1">Dễ</button><button data-d="2">Thường</button><button data-d="3">Khó</button><p id="msg">Bạn cầm quân trắng</p></div>
 <video id="v" playsinline muted></video>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/chess.js/0.10.3/chess.min.js"></script>
 <script id="ai" type="text/js-worker">
@@ -96,7 +96,7 @@ const label=new T.Mesh(new T.PlaneGeometry(.8,.08),new T.MeshBasicMaterial({map:
 label.position.set(0,.16,-1.1);stage.add(label);
 function status(){
   const g=cv.getContext('2d');g.clearRect(0,0,640,64);g.fillStyle='#fff';g.font='bold 32px system-ui';g.textAlign='center';
-  let t=thinking?'Máy đang nghĩ…':'Lượt của bạn';
+  let t=thinking?'Máy đang nghĩ…':pending?'Bấm SẴN SÀNG hoặc QUAY LẠI':'Lượt của bạn';
   if(game.in_check())t='Chiếu! '+t;
   if(game.game_over())t=(game.in_checkmate()?(game.turn()==='w'?'Máy thắng':'Bạn thắng'):'Hòa')+'. Chụm vào CHƠI LẠI';
   g.fillText(t,320,44);tex.needsUpdate=true;
@@ -181,10 +181,27 @@ rg.fillStyle='#000';rg.font='bold 44px system-ui';rg.textAlign='center';rg.fillT
 const again=new T.Mesh(new T.PlaneGeometry(.28,.105),new T.MeshBasicMaterial({map:new T.CanvasTexture(rc),depthTest:false,transparent:true}));
 again.rotation.x=-Math.PI/2;again.position.set(0,.02,0);again.renderOrder=5;again.visible=false;board.add(again);
 const onAgain=()=>again.visible&&Math.abs(cursor.position.x)<.16&&Math.abs(cursor.position.z)<.07;
-function restart(){game.reset();held=null;refresh();mark({});status()}
+function restart(){pending=false;game.reset();held=null;refresh();mark({});status()}
+
+// Nút SẴN SÀNG (tới lượt máy) và QUAY LẠI (đi lại), đặt bên trái bàn
+let pending=false;
+function button(text,color,z){
+  const c=document.createElement('canvas');c.width=256;c.height=96;
+  const g=c.getContext('2d');g.fillStyle=color;g.fillRect(0,0,256,96);
+  g.fillStyle='#000';g.font='bold 40px system-ui';g.textAlign='center';g.fillText(text,128,62);
+  const m=new T.Mesh(new T.PlaneGeometry(.22,.085),new T.MeshBasicMaterial({map:new T.CanvasTexture(c)}));
+  m.rotation.x=-Math.PI/2;m.position.set(-.47,.01,z);board.add(m);return m;
+}
+const readyBtn=button('SẴN SÀNG','#55dd77',-.07),undoBtn=button('QUAY LẠI','#ff9955',.07);
+const over=b=>b.visible&&Math.abs(cursor.position.x-b.position.x)<.13&&Math.abs(cursor.position.z-b.position.z)<.06;
+function ready(){pending=false;thinking=true;worker.postMessage({fen:game.fen(),depth});status()}
+function undo(){
+  game.undo();if(game.turn()==='b')game.undo(); // lùi về đúng lượt của bạn
+  pending=false;held=null;refresh();mark({});status();
+}
 
 function grab(s){
-  if(thinking||!s||game.get(s)?.color!=='w'||game.turn()!=='w')return;
+  if(thinking||pending||!s||game.get(s)?.color!=='w'||game.turn()!=='w')return;
   held=s;
   const list={[s]:0x886600};
   game.moves({square:s,verbose:true}).forEach(m=>list[m.to]=0x116622);
@@ -194,7 +211,7 @@ function drop(s){
   if(!held)return;
   const done=s&&game.move({from:held,to:s,promotion:'q'});
   held=null;mark({});refresh();
-  if(done&&!game.game_over()){thinking=true;worker.postMessage({fen:game.fen(),depth})}
+  if(done&&!game.game_over())pending=true;
   status();
 }
 
@@ -249,6 +266,8 @@ function hands(now){
     pinch=true;
     if(Math.hypot(cursor.position.x-.42,cursor.position.z-.1)<.07)drag={x:mx,y:my,size,yaw:stage.rotation.y,tilt:board.rotation.x,z:board.position.z};
     else if(onAgain())restart();
+    else if(over(readyBtn))ready();
+    else if(over(undoBtn))undo();
     else grab(s);
   }
   openFrames=pinch&&gap>.48?openFrames+1:0;
@@ -259,6 +278,9 @@ function loop(t){
   const dt=Math.min((t-prevT)/1000,.05);prevT=t;
   robot(dt,t/1000);
   again.visible=game.game_over()&&!anim;
+  readyBtn.visible=pending;
+  undoBtn.visible=!thinking&&!anim&&game.history().length>0;
+  for(const b of [readyBtn,undoBtn])b.scale.setScalar(over(b)?1.2:1);
   again.scale.setScalar(onAgain()?1.2:1);
   look();hands(t/1000);
   cursor.visible=hand.visible=seen>0;
